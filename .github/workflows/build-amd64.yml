@@ -1,34 +1,38 @@
-name: build amd64
-on: [push]
+name: Experimental x64 RAID0 build
+on:
+  push:
+    branches: [win11-raid0-dev]
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   amd64:
-    runs-on: ubuntu-rolling
+    runs-on: ubuntu-24.04
     steps:
-      - run: apt-get update
-      - run: apt-get install -y git cmake nodejs g++-mingw-w64-x86-64 gnu-efi
-      - run: echo "SHORT_SHA=`echo ${{ github.sha }} | cut -c1-8`" >> $GITHUB_ENV
-      - run: git clone --recurse-submodules ${{ github.server_url }}/${{ github.repository }} ${SHORT_SHA}
-      - run: cd ${SHORT_SHA} && git checkout ${{ github.sha }}
-      - run: mkdir -p install/debug/drivers && mkdir -p install/drivers
-      - run: |
-          cmake -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_TOOLCHAIN_FILE=mingw-amd64.cmake \
-            -S ${SHORT_SHA} -B debug-work && \
-          cmake --build debug-work --parallel `nproc` && \
-          cp debug-work/quibble.efi install/debug/ &&
-          cp debug-work/btrfs/btrfs.efi install/debug/drivers/ &&
-          cp debug-work/ntfs/ntfs.efi install/debug/drivers/
-      - run: |
-          cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_TOOLCHAIN_FILE=mingw-amd64.cmake \
-            -S ${SHORT_SHA} -B release-work && \
-          cmake --build release-work --parallel `nproc` && \
-          cp release-work/quibble.efi install/ &&
-          cp release-work/btrfs/btrfs.efi install/drivers/ &&
-          cp release-work/ntfs/ntfs.efi install/drivers/
-      - uses: actions/upload-artifact@v3
+      - uses: actions/checkout@v4
         with:
-          name: ${{ github.sha }}
-          overwrite: true
-          path: |
-            install
+          submodules: recursive
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-mingw-w64-x86-64 gnu-efi
+      - name: Apply pinned RAID0 overlay
+        run: python3 development/apply_raid0.py
+      - name: Build debug and release EFI files
+        run: |
+          set -eu
+          for config in Debug RelWithDebInfo; do
+            cmake -S . -B "build-$config" -G Ninja -DCMAKE_BUILD_TYPE="$config" -DCMAKE_TOOLCHAIN_FILE=mingw-amd64.cmake
+            cmake --build "build-$config" --parallel 2
+            mkdir -p "install/$config/drivers"
+            cp "build-$config/quibble.efi" "install/$config/"
+            cp "build-$config/btrfs/btrfs.efi" "install/$config/drivers/"
+            cp "build-$config/ntfs/ntfs.efi" "install/$config/drivers/"
+          done
+          cp development/README.md install/
+          find install -type f -exec file {} \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-x64-${{ github.sha }}
+          path: install/
+          if-no-files-found: error
