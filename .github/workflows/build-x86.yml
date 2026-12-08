@@ -1,5 +1,7 @@
 name: build x86
-on: [push]
+on:
+  push:
+    branches-ignore: [win11-raid0-dev]
 jobs:
   x86:
     runs-on: ubuntu-rolling

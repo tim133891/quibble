@@ -12,10 +12,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++-mingw-w64-x86-64 gnu-efi
+      - name: Toolchain diagnostics
+        run: |
+          cmake --version
+          x86_64-w64-mingw32-g++ --version
+          git submodule status --recursive
       - name: Apply pinned RAID0 overlay
         run: python3 development/apply_raid0.py
       - name: Build debug and release EFI files
