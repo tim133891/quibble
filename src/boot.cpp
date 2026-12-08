@@ -557,14 +557,17 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
         InitializeListHead(&extblock.HalExtensionModuleList);
     }
 
-    if constexpr (requires { T::PrmUpdateModuleList; })
+    if constexpr (requires { T::PrmUpdateModuleList; }) {
         InitializeListHead(&extblock.PrmUpdateModuleList);
+    }
 
-    if constexpr (requires { T::PrmFirmwareModuleList; })
+    if constexpr (requires { T::PrmFirmwareModuleList; }) {
         InitializeListHead(&extblock.PrmFirmwareModuleList);
+    }
 
-    if constexpr (requires { T::HotPatchList; })
+    if constexpr (requires { T::HotPatchList; }) {
         InitializeListHead(&extblock.HotPatchList);
+    }
 
     if constexpr (requires { T::SystemTime; })
         get_system_time(&extblock.SystemTime);
@@ -2300,8 +2303,9 @@ static EFI_STATUS make_images_contiguous(EFI_BOOT_SERVICES* bs, LIST_ENTRY* imag
     return EFI_SUCCESS;
 }
 
+template<typename SizeType>
 static EFI_STATUS load_drvdb(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE windir, void** va, LIST_ENTRY* mappings,
-                             void*& DrvDBImage, uintptr_t& DrvDBSize) {
+                             void*& DrvDBImage, SizeType& DrvDBSize) {
     EFI_STATUS Status;
     void* data;
     size_t size;
@@ -2320,6 +2324,11 @@ static EFI_STATUS load_drvdb(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE windir, void
     if (size == 0)
         return EFI_SUCCESS;
 
+    if (size > static_cast<SizeType>(-1)) {
+        bs->FreePages((EFI_PHYSICAL_ADDRESS)(uintptr_t)data, page_count(size));
+        return EFI_BAD_BUFFER_SIZE;
+    }
+
     Status = add_mapping(bs, mappings, *va, data, page_count(size), LoaderRegistryData);
     if (EFI_ERROR(Status)) {
         print_error("add_mapping", Status);
@@ -2327,7 +2336,7 @@ static EFI_STATUS load_drvdb(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE windir, void
     }
 
     DrvDBImage = *va;
-    DrvDBSize = size;
+    DrvDBSize = static_cast<SizeType>(size);
 
     *va = (uint8_t*)*va + (page_count(size) * EFI_PAGE_SIZE);
 
