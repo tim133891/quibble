@@ -521,11 +521,72 @@ EFI_STATUS process_memory_map(EFI_BOOT_SERVICES* bs, void** va, LIST_ENTRY* mapp
     return EFI_SUCCESS;
 }
 
-static EFI_STATUS setup_memory_descriptor_list(LIST_ENTRY* mappings, LIST_ENTRY& mdl, void* pa, void* va) {
+#ifdef __x86_64__
+// Build an RB tree from sorted contiguous descriptors. All levels above the
+// deepest incomplete level are black; deepest nodes are red. Links contain
+// final kernel VAs, not temporary physical pointers.
+static RTL_BALANCED_NODE* build_descriptor_tree(MEMORY_ALLOCATION_DESCRIPTOR_WIN11* descriptors,
+        uintptr_t va, size_t first, size_t end, RTL_BALANCED_NODE* parent,
+        unsigned depth, unsigned red_level) {
+    if (first == end)
+        return nullptr;
+    size_t mid = first + (end - first - 1) / 2;
+    auto* node = &descriptors[mid].Node;
+    auto* node_va = reinterpret_cast<RTL_BALANCED_NODE*>(va + mid * sizeof(*descriptors));
+    node->Left = build_descriptor_tree(descriptors, va, first, mid, node_va, depth + 1, red_level);
+    node->Right = build_descriptor_tree(descriptors, va, mid + 1, end, node_va, depth + 1, red_level);
+    node->ParentValue = reinterpret_cast<uintptr_t>(parent) | (depth == red_level ? 1 : 0);
+    return node_va;
+}
+
+static EFI_STATUS setup_win11_descriptor_tree(LIST_ENTRY* mappings, LIST_ENTRY& mdl,
+        void* pa, void* va, size_t capacity, RTL_RB_TREE& tree) {
+    auto* descriptors = static_cast<MEMORY_ALLOCATION_DESCRIPTOR_WIN11*>(pa);
+    size_t count = 0;
+    uint64_t previous_end = 0;
+    for (auto* le = mappings->Flink; le != mappings; le = le->Flink) {
+        auto* m = _CR(le, mapping, list_entry);
+        uint64_t base = reinterpret_cast<uintptr_t>(m->pa) / EFI_PAGE_SIZE;
+        if (!m->pages || base < previous_end || m->pages > UINT64_MAX - base)
+            return EFI_INVALID_PARAMETER;
+        if (count && base == previous_end && descriptors[count - 1].MemoryType == m->type)
+            descriptors[count - 1].PageCount += m->pages;
+        else {
+            if (count == capacity)
+                return EFI_BUFFER_TOO_SMALL;
+            auto& d = descriptors[count++];
+            memset(&d, 0, sizeof(d));
+            d.MemoryType = m->type;
+            d.BasePage = base;
+            d.PageCount = m->pages;
+        }
+        previous_end = base + m->pages;
+    }
+    if (!count)
+        return EFI_INVALID_PARAMETER;
+    unsigned red_level = 0;
+    for (size_t n = count; n; n = (n - 1) / 2)
+        ++red_level;
+    tree.Root = build_descriptor_tree(descriptors, reinterpret_cast<uintptr_t>(va),
+                                      0, count, nullptr, 0, red_level);
+    tree.Min = reinterpret_cast<RTL_BALANCED_NODE*>(va);
+    // The list and tree are alternative representations of the same node.
+    // Never populate the list links on a live tree.
+    auto* head_va = static_cast<LIST_ENTRY*>(find_virtual_address(&mdl, mappings));
+    if (!head_va)
+        return EFI_INVALID_PARAMETER;
+    mdl.Flink = head_va;
+    mdl.Blink = head_va;
+    return EFI_SUCCESS;
+}
+#endif
+
+static EFI_STATUS setup_memory_descriptor_list(LIST_ENTRY* mappings, LIST_ENTRY& mdl, void* pa, void* va, size_t capacity) {
     LIST_ENTRY* le;
     void* data;
 
     data = pa;
+    size_t count = 0;
 
     // populate list based on mappings
 
@@ -534,6 +595,9 @@ static EFI_STATUS setup_memory_descriptor_list(LIST_ENTRY* mappings, LIST_ENTRY&
         mapping* m = _CR(le, mapping, list_entry);
         MEMORY_ALLOCATION_DESCRIPTOR* mad = (MEMORY_ALLOCATION_DESCRIPTOR*)data;
 
+        if (count++ >= capacity)
+            return EFI_BUFFER_TOO_SMALL;
+        memset(mad, 0, sizeof(*mad));
         mad->MemoryType = m->type;
         mad->BasePage = (uintptr_t)m->pa / EFI_PAGE_SIZE;
         mad->PageCount = m->pages;
@@ -591,7 +655,7 @@ static EFI_STATUS setup_memory_descriptor_list(LIST_ENTRY* mappings, LIST_ENTRY&
 }
 
 static EFI_STATUS allocate_mdl(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void* va,
-                               void** pa, size_t* mdl_pages) {
+                               void** pa, size_t* mdl_pages, size_t descriptor_size) {
     EFI_STATUS Status;
     unsigned int num_entries = 0;
     LIST_ENTRY* le;
@@ -608,10 +672,11 @@ static EFI_STATUS allocate_mdl(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void
     }
 
     // add one for list itself
-    num_entries++;
+    // Reserve extra descriptors for splits and page tables allocated while mapping this buffer.
+    num_entries += 64;
 
     // allocate pages for list
-    pages = page_count(num_entries * sizeof(MEMORY_ALLOCATION_DESCRIPTOR));
+    pages = page_count((size_t)num_entries * descriptor_size);
 
     Status = bs->AllocatePages(AllocateAnyPages, EfiBootServicesData, pages, &addr);
     if (EFI_ERROR(Status)) {
@@ -879,7 +944,7 @@ EFI_STATUS map_efi_runtime(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void*& v
 }
 
 EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings,
-                         LIST_ENTRY& mdl_head, void* va, uintptr_t* loader_pages_spanned) {
+                         LIST_ENTRY& mdl_head, void* va, uintptr_t* loader_pages_spanned, void* descriptor_tree) {
     EFI_STATUS Status;
     UINTN size, key, descsize;
     UINT32 version;
@@ -1149,7 +1214,14 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
     }
 #endif
 
-    Status = allocate_mdl(bs, mappings, va, &mdl_pa, &mdl_pages);
+    size_t descriptor_size = sizeof(MEMORY_ALLOCATION_DESCRIPTOR);
+#ifdef __x86_64__
+    if (descriptor_tree)
+        descriptor_size = sizeof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11);
+#else
+    (void)descriptor_tree;
+#endif
+    Status = allocate_mdl(bs, mappings, va, &mdl_pa, &mdl_pages, descriptor_size);
     if (EFI_ERROR(Status)) {
         print_error("allocate_mdl", Status);
         return Status;
@@ -1161,7 +1233,14 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         return Status;
     }
 
-    Status = setup_memory_descriptor_list(mappings, mdl_head, mdl_pa, va);
+    const size_t capacity = mdl_pages * EFI_PAGE_SIZE / descriptor_size;
+#ifdef __x86_64__
+    if (descriptor_tree)
+        Status = setup_win11_descriptor_tree(mappings, mdl_head, mdl_pa, va, capacity,
+                                            *static_cast<RTL_RB_TREE*>(descriptor_tree));
+    else
+#endif
+        Status = setup_memory_descriptor_list(mappings, mdl_head, mdl_pa, va, capacity);
     if (EFI_ERROR(Status)) {
         print_error("setup_memory_descriptor_list", Status);
         return Status;

@@ -4795,6 +4795,24 @@ typedef struct {
     uintptr_t PageCount;
 } MEMORY_ALLOCATION_DESCRIPTOR;
 
+#ifdef __x86_64__
+struct RTL_BALANCED_NODE {
+    RTL_BALANCED_NODE* Left;
+    RTL_BALANCED_NODE* Right;
+    uintptr_t ParentValue;
+};
+struct MEMORY_ALLOCATION_DESCRIPTOR_WIN11 {
+    union { LIST_ENTRY ListEntry; RTL_BALANCED_NODE Node; };
+    TYPE_OF_MEMORY MemoryType;
+    uint64_t BasePage;
+    uint64_t PageCount;
+};
+static_assert(sizeof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11) == 0x30);
+static_assert(offsetof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11, MemoryType) == 0x18);
+static_assert(offsetof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11, BasePage) == 0x20);
+static_assert(offsetof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11, PageCount) == 0x28);
+#endif
+
 #define LDRP_IMAGE_INTEGRITY_FORCED     0x00000020
 #define LDRP_ENTRY_PROCESSED            0x00004000
 #define LDRP_DRIVER_DEPENDENT_DLL       0x04000000

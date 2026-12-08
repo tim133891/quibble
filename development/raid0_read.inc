@@ -9,6 +9,7 @@ static volume* stripe_member(volume* vol, const CHUNK_ITEM_STRIPE* stripe) {
             memcmp(&v->sb->dev_item.device_uuid, &stripe->dev_uuid, sizeof(BTRFS_UUID)))
             continue;
         if (found || !v->block || !v->block->Media || !v->block->Media->MediaPresent || !v->disk_io ||
+            v->media_id != v->block->Media->MediaId ||
             v->sb->generation != vol->sb->generation ||
             v->sb->chunk_tree_addr != vol->sb->chunk_tree_addr ||
             v->sb->root_tree_addr != vol->sb->root_tree_addr)
