@@ -5,3 +5,7 @@ This branch is NOT a bootable Windows 11 release. The RAID0 read overlay is base
 Build: clone recursively, run python3 development/apply_raid0.py, then configure and build using mingw-amd64.cmake. Never use this on irreplaceable data.
 
 Next gates: actual EFI build; test disposable Btrfs member images, superblock checksums, duplicate/stale member lifetime; exact Windows 11 loader ABI on NTFS; WinBtrfs multi-device handoff; cold boots, updates, recovery, crash and integrity testing. RAID0 has no redundancy.
+
+## Windows 11 ABI candidate
+
+Experimental x64 build 26100/26200 selection, base block 0x170, extension 0x1120/0x1130, list initialization and pointer remapping added. Compile-time offset checks included. Unknown newer NT builds are rejected rather than using a Windows 10 ABI. Memory descriptor tree, code integrity/TPM/Secure Boot integration, loader security-version compatibility and optional extension fields remain unvalidated; this is not a stable release. Source layout references: https://www.vergiliusproject.com/kernels/x64/windows-11/25h2/_LOADER_PARAMETER_BLOCK and https://www.vergiliusproject.com/kernels/x64/windows-11/25h2/_LOADER_PARAMETER_EXTENSION .

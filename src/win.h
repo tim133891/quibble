@@ -96,6 +96,8 @@
 #define WIN10_BUILD_21H1            19043
 #define WIN10_BUILD_21H2            19044
 #define WIN10_BUILD_22H2            19045
+#define WIN11_BUILD_24H2            26100
+#define WIN11_BUILD_25H2            26200
 
 #define NTDDI_WIN7                          0x06010000
 #define NTDDI_WIN8                          0x06020000
@@ -3723,6 +3725,222 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, CimfsInformation.C
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, CimfsInformation.CimFilesCount) == 0xf00, "LOADER_PARAMETER_EXTENSION_WIN11_22H2 CimfsInformation.CimFilesCount");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, HalSoftRebootDatabase) == 0xf08, "LOADER_PARAMETER_EXTENSION_WIN11_22H2 HalSoftRebootDatabase");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, PerformanceDataFrequency) == 0xf18, "LOADER_PARAMETER_EXTENSION_WIN11_22H2 PerformanceDataFrequency");
+
+// Experimental x64 24H2 / 25H2 layout. New optional extension data is
+// zero-initialized until its semantics are implemented. Do not assume bootability.
+// Reference: https://www.vergiliusproject.com/kernels/x64/windows-11/25h2/_LOADER_PARAMETER_EXTENSION
+#pragma pack(push,1)
+typedef struct {
+    uint32_t Size;
+    PROFILE_PARAMETER_BLOCK Profile;
+    uint32_t padding1;
+    void* EmInfFileImage;
+    uint32_t EmInfFileSize;
+    uint32_t padding2;
+    void* TriageDumpBlock;
+    HEADLESS_LOADER_BLOCK* HeadlessLoaderBlock;
+    SMBIOS3_TABLE_HEADER* SMBiosEPSHeader;
+    void* DrvDBImage;
+    uint32_t DrvDBSize;
+    uint32_t pad_drvdb;
+    void* DrvDBPatchImage;
+    uint32_t DrvDBPatchSize;
+    uint32_t padding4;
+    NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
+    LIST_ENTRY FirmwareDescriptorListHead;
+    void* AcpiTable;
+    uint32_t AcpiTableSize;
+    struct {
+        uint32_t LastBootSucceeded : 1;
+        uint32_t LastBootShutdown : 1;
+        uint32_t IoPortAccessSupported : 1;
+        uint32_t BootDebuggerActive : 1;
+        uint32_t StrongCodeGuarantees : 1;
+        uint32_t HardStrongCodeGuarantees : 1;
+        uint32_t SidSharingDisabled : 1;
+        uint32_t TpmInitialized : 1;
+        uint32_t VsmConfigured : 1;
+        uint32_t IumEnabled : 1;
+        uint32_t IsSmbboot : 1;
+        uint32_t BootLogEnabled : 1;
+        uint32_t DriverVerifierEnabled : 1;
+        uint32_t SuppressMonitorX : 1;
+        uint32_t KernelCetEnabled : 1;
+        uint32_t SuppressSmap : 1;
+        uint32_t PointerAuthKernelIpEnabled : 1;
+        uint32_t SplitLargeNumaNodes : 1;
+        uint32_t KernelCetAuditModeEnabled : 1;
+        uint32_t VerboseSELEnabled : 1;
+        uint32_t EarlyCrashDumpEnabled : 1;
+        uint32_t FeatureSimulations : 6;
+        uint32_t MicrocodeSelfHosting : 1;
+        uint32_t XhciLegacyHandoffSkip : 1;
+        uint32_t DisableInsiderOptInHVCI : 1;
+        uint32_t MicrocodeMinVerSupported : 1;
+        uint32_t GpuIommuEnabled : 1;
+    };
+    LOADER_PERFORMANCE_DATA_1903 LoaderPerformanceData;
+    LIST_ENTRY BootApplicationPersistentData;
+    void* WmdTestResult;
+    GUID BootIdentifier;
+    uint32_t ReservedBootField;
+    uint32_t padding5;
+    void* DumpHeader;
+    void* BgContext;
+    void* NumaLocalityInfo;
+    void* NumaGroupAssignment;
+    LIST_ENTRY AttachedHives;
+    uint32_t MemoryCachingRequirementsCount;
+    uint32_t padding6;
+    void* MemoryCachingRequirements;
+    BOOT_ENTROPY_LDR_RESULT_WIN1809 BootEntropyResult;
+    uint64_t ProcessorCounterFrequency;
+    LOADER_PARAMETER_HYPERVISOR_EXTENSION_1809 HypervisorExtension;
+    GUID HardwareConfigurationId;
+    LIST_ENTRY HalExtensionModuleList;
+    LIST_ENTRY PrmUpdateModuleList;
+    LIST_ENTRY PrmFirmwareModuleList;
+    int64_t SystemTime;
+    uint64_t TimeStampAtSystemTimeRead;
+    union {
+        uint64_t BootFlags;
+        struct {
+            uint64_t DbgMenuOsSelection : 1;
+            uint64_t DbgHiberBoot : 1;
+            uint64_t DbgSoftRestart : 1;
+            uint64_t DbgMeasuredLaunch : 1;
+        };
+    };
+    union {
+        uint64_t InternalBootFlags;
+        struct {
+            uint64_t DbgUtcBootTime : 1;
+            uint64_t DbgRtcBootTime : 1;
+            uint64_t DbgNoLegacyServices : 1;
+        };
+    };
+    void* WfsFPData;
+    uint32_t WfsFPDataSize;
+    uint32_t padding7;
+    LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
+    void* ApiSetSchema;
+    uint32_t ApiSetSchemaSize;
+    uint32_t padding8;
+    LIST_ENTRY ApiSetSchemaExtensions;
+    UNICODE_STRING AcpiBiosVersion;
+    UNICODE_STRING SmbiosVersion;
+    UNICODE_STRING EfiVersion;
+    DEBUG_DEVICE_DESCRIPTOR* KdDebugDevice;
+    OFFLINE_CRASHDUMP_CONFIGURATION_TABLE_WIN10 OfflineCrashdumpConfigurationTable;
+    uint32_t padding9;
+    UNICODE_STRING ManufacturingProfile;
+    void* BbtBuffer;
+    uint64_t XsaveAllowedFeatures;
+    uint32_t XsaveFlags;
+    uint32_t padding10;
+    void* BootOptions;
+    uint32_t IumEnablement;
+    uint32_t IumPolicy;
+    uint32_t IumStatus;
+    uint32_t BootId;
+    LOADER_PARAMETER_CI_EXTENSION* CodeIntegrityData;
+    uint32_t CodeIntegrityDataSize;
+    LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
+    uint32_t SoftRestartCount;
+    uint32_t padding11;
+    int64_t SoftRestartTime;
+    void* HypercallCodeVa;
+    void* HalVirtualAddress;
+    uint64_t HalNumberOfBytes;
+    LEAP_SECOND_DATA* LeapSecondData;
+    uint32_t MajorRelease;
+    uint32_t Reserved1;
+    char NtBuildLab[0xe0];
+    char NtBuildLabEx[0xe0];
+    LOADER_RESET_REASON ResetReason;
+    uint32_t MaxPciBusNumber;
+    uint32_t FeatureSettings;
+    uint32_t HotPatchReserveSize;
+    uint32_t KernelScpReserveSize;
+    struct {
+        void* CodeBase;
+        uint64_t CodeSize;
+    } MiniExecutive;
+    VSM_PERFORMANCE_DATA VsmPerformanceData;
+    NUMA_MEMORY_RANGE* NumaMemoryRanges;
+    uint32_t NumaMemoryRangeCount;
+    uint32_t IommuFaultPolicy;
+    LOADER_FEATURE_CONFIGURATION_INFORMATION FeatureConfigurationInformation;
+    ETW_BOOT_CONFIG EtwBootConfig;
+    BOOT_FIRMWARE_RAMDISK_INFO* FwRamdiskInfo;
+    void* IpmiHwContext;
+    uint64_t IdleThreadShadowStack;
+    uint64_t TransitionShadowStack;
+    uint64_t* IstShadowStacksTable;
+    uint64_t ReservedForKernelCet[2];
+    MEMORY_MIRRORING_DATA* MirroringData;
+    int64_t Luid;
+    struct {
+        INSTALLED_MEMORY_RANGE* Ranges;
+        uint32_t RangeCount;
+    } InstalledMemory;
+    uint32_t padding12;
+    LIST_ENTRY HotPatchList;
+    void* BSPMicrocodeData;
+    uint32_t BSPMicrocodeDataSize;
+    uint32_t padding13;
+    struct {
+        GUID TargetVolume;
+        UNICODE_STRING* CimFiles;
+        uint32_t CimFilesCount;
+    } CimfsInformation;
+    uint32_t padding14;
+    int64_t HalSoftRebootDatabase;
+    uint32_t KasanEnabled : 1;
+    uint32_t Unused2 : 31;
+    uint32_t KernelLargeStackSize;
+    uint64_t PerformanceDataFrequency;
+    uint32_t DriverProxyReserveSize;
+    uint32_t pad_f24;
+    void* FunctionOverrideCapabilityMask;
+    void* FunctionOverrideOptinCapabilities;
+    void* PrmFwHandlerTable;
+    uint32_t PrmFwHandlerCount;
+    uint32_t pad_f44;
+    uint64_t InitialSystemPowerState;
+    void* MicrocodeRecord;
+    uint32_t MicrocodeRecordSize;
+    uint32_t pad_f5c;
+    void* OslRamdiskInfo;
+    void* CompositefsLayers;
+    uint32_t CompositefsLayerCount;
+    uint32_t pad_f74;
+    void* FeatureConfigurationInformation2;
+    uint32_t PageTableLogCount;
+    uint32_t pad_f84;
+    uint8_t PageTableLogStorage[0x190];
+    uint64_t EntropyAccumulatorConfig;
+    uint8_t BootAppSvnInfoStorage[0x10];
+} LOADER_PARAMETER_EXTENSION_WIN11_25H2;
+#pragma pack(pop)
+static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN11_25H2) == 0x1130);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, FirmwareDescriptorListHead) == 0x68);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, HalExtensionModuleList) == 0xa18);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, PrmUpdateModuleList) == 0xa28);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, PrmFirmwareModuleList) == 0xa38);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, SystemTime) == 0xa48);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, ApiSetSchema) == 0xaa0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, ApiSetSchemaExtensions) == 0xab0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, KdDebugDevice) == 0xaf0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, MajorRelease) == 0xba8);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, FeatureConfigurationInformation) == 0xe10);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, HotPatchList) == 0xec8);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, KernelLargeStackSize) == 0xf14);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, PerformanceDataFrequency) == 0xf18);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, DriverProxyReserveSize) == 0xf20);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, PageTableLogStorage) == 0xf88);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, EntropyAccumulatorConfig) == 0x1118);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_25H2, BootAppSvnInfoStorage) == 0x1120);
 #endif
 
 typedef struct {

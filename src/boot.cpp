@@ -51,6 +51,9 @@ typedef struct {
         LOADER_PARAMETER_BLOCK_WIN8 loader_block_win8;
         LOADER_PARAMETER_BLOCK_WIN81 loader_block_win81;
         LOADER_PARAMETER_BLOCK_WIN10 loader_block_win10;
+#ifdef __x86_64__
+        LOADER_PARAMETER_BLOCK_WIN11 loader_block_win11;
+#endif
     };
 
     union {
@@ -68,6 +71,9 @@ typedef struct {
         LOADER_PARAMETER_EXTENSION_WIN10_1903 extension_win10_1903;
         LOADER_PARAMETER_EXTENSION_WIN10_2004 extension_win10_2004;
         LOADER_PARAMETER_EXTENSION_WIN10_21H1 extension_win10_21H1;
+#ifdef __x86_64__
+        LOADER_PARAMETER_EXTENSION_WIN11_25H2 extension_win11_25H2;
+#endif
     };
 
     char strings[1024];
@@ -239,9 +245,17 @@ using loader_block_variant = std::variant<LOADER_PARAMETER_BLOCK_WS03*,
                                           LOADER_PARAMETER_BLOCK_WIN7*,
                                           LOADER_PARAMETER_BLOCK_WIN8*,
                                           LOADER_PARAMETER_BLOCK_WIN81*,
-                                          LOADER_PARAMETER_BLOCK_WIN10*>;
+                                          LOADER_PARAMETER_BLOCK_WIN10*
+#ifdef __x86_64__
+                                          , LOADER_PARAMETER_BLOCK_WIN11*
+#endif
+                                          >;
 
-static std::optional<loader_block_variant> find_loader_block(loader_store* store, uint16_t version) {
+static std::optional<loader_block_variant> find_loader_block(loader_store* store, uint16_t version, uint16_t build) {
+#ifdef __x86_64__
+    if (version == _WIN32_WINNT_WIN10 && (build == WIN11_BUILD_24H2 || build == WIN11_BUILD_25H2))
+        return &store->loader_block_win11;
+#endif
     if (version <= _WIN32_WINNT_WS03)
         return &store->loader_block_ws03;
     else if (version == _WIN32_WINNT_VISTA)
@@ -404,10 +418,18 @@ using extension_block_variant = std::variant<LOADER_PARAMETER_EXTENSION_WS03*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_1809*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_1903*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_2004*,
-                                             LOADER_PARAMETER_EXTENSION_WIN10_21H1*>;
+                                             LOADER_PARAMETER_EXTENSION_WIN10_21H1*
+#ifdef __x86_64__
+                                             , LOADER_PARAMETER_EXTENSION_WIN11_25H2*
+#endif
+                                             >;
 
 static std::optional<extension_block_variant> find_extension_block(loader_store* store, uint16_t version,
                                                                    uint16_t build, uint16_t revision) {
+#ifdef __x86_64__
+    if (version == _WIN32_WINNT_WIN10 && (build == WIN11_BUILD_24H2 || build == WIN11_BUILD_25H2))
+        return &store->extension_win11_25H2;
+#endif
     if (version <= _WIN32_WINNT_WS03)
         return &store->extension_ws03;
     else if (version == _WIN32_WINNT_VISTA) {
@@ -455,6 +477,13 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
     else
         extblock.Size = sizeof(T);
 
+    // 24H2 does not have the final 25H2 SVN information tail.
+#ifdef __x86_64__
+    if constexpr (std::is_same_v<T, LOADER_PARAMETER_EXTENSION_WIN11_25H2>) {
+        if (build == WIN11_BUILD_24H2)
+            extblock.Size = offsetof(T, BootAppSvnInfoStorage);
+    }
+#endif
     extblock.Profile.Status = 2;
 
     if constexpr (requires { T::MajorVersion; })
@@ -527,6 +556,15 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
     if constexpr (requires { T::HalExtensionModuleList; }) {
         InitializeListHead(&extblock.HalExtensionModuleList);
     }
+
+    if constexpr (requires { T::PrmUpdateModuleList; })
+        InitializeListHead(&extblock.PrmUpdateModuleList);
+
+    if constexpr (requires { T::PrmFirmwareModuleList; })
+        InitializeListHead(&extblock.PrmFirmwareModuleList);
+
+    if constexpr (requires { T::HotPatchList; })
+        InitializeListHead(&extblock.HotPatchList);
 
     if constexpr (requires { T::SystemTime; })
         get_system_time(&extblock.SystemTime);
@@ -732,6 +770,15 @@ static void fix_extension_block_mapping(T& extblock, LIST_ENTRY* mappings) {
 
     if constexpr (requires { T::HalExtensionModuleList; })
         fix_list_mapping(&extblock.HalExtensionModuleList, mappings);
+
+    if constexpr (requires { T::PrmUpdateModuleList; })
+        fix_list_mapping(&extblock.PrmUpdateModuleList, mappings);
+
+    if constexpr (requires { T::PrmFirmwareModuleList; })
+        fix_list_mapping(&extblock.PrmFirmwareModuleList, mappings);
+
+    if constexpr (requires { T::HotPatchList; })
+        fix_list_mapping(&extblock.HotPatchList, mappings);
 
     if constexpr (requires { T::ApiSetSchemaExtensions; })
         fix_list_mapping(&extblock.ApiSetSchemaExtensions, mappings);
@@ -3445,6 +3492,20 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     build = version_ls >> 16;
     revision = version_ls & 0xffff;
 
+    // Do not fall through to the Windows 10 loader ABI for unknown NT 10 builds.
+    if (version == _WIN32_WINNT_WIN10 && build > WIN10_BUILD_22H2) {
+#ifdef __x86_64__
+        if (build != WIN11_BUILD_24H2 && build != WIN11_BUILD_25H2) {
+#endif
+            print_string("Unsupported NT kernel build; no verified loader layout.\n");
+            Status = EFI_UNSUPPORTED;
+            goto end;
+#ifdef __x86_64__
+        }
+        print_string("Experimental Windows 11 kernel handoff; not boot validated.\n");
+#endif
+    }
+
     // Some builds have the wrong version number
     if (build == 2600)
         version = _WIN32_WINNT_WINXP;
@@ -3806,7 +3867,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         memset(store, 0, sizeof(loader_store));
     }
 
-    loader_block_opt = find_loader_block(store, version);
+    loader_block_opt = find_loader_block(store, version, build);
 
     if (!loader_block_opt.has_value()) {
         Status = EFI_INVALID_PARAMETER;
