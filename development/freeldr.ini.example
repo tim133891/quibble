@@ -1,0 +1,11 @@
+[FREELOADER]
+DefaultOS=Windows11
+TimeOut=10
+
+[Operating Systems]
+Windows11="Windows 11 experimental RAID0"
+
+[Windows11]
+BootType=Windows
+SystemPath=btrfs(REPLACE_WITH_FILESYSTEM_UUID)\Windows
+Options=/SOS

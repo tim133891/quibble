@@ -4444,14 +4444,21 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 #ifndef _MSC_VER
     print_string("Calling KiSystemStartup" ELLIPSIS "\n");
 
+    // Load all operands before switching RSP; provide the x64 home area.
+    // The kernel entry is not permitted to return into the old loader stack.
     __asm__ __volatile__ (
-        "mov %0, %%rsp\n\t"
-        "lea %1, %%rcx\n\t"
-        "call *%2\n\t"
+        "mov %%rdx, %%rsp\n\t"
+        "and $-16, %%rsp\n\t"
+        "sub $32, %%rsp\n\t"
+        "call *%%rax\n\t"
+        "cli\n\t"
+        "1: hlt\n\t"
+        "jmp 1b\n\t"
         :
-        : "m" (tss->Rsp0), "m" (store->loader_block), "m" (KiSystemStartup)
-        : "rcx"
+        : "d" (tss->Rsp0), "c" (&store->loader_block), "a" (KiSystemStartup)
+        : "memory", "cc"
     );
+    __builtin_unreachable();
 #else
     call_startup(tss->Rsp0, &store->loader_block, KiSystemStartup);
 #endif
@@ -5216,7 +5223,7 @@ static void EFIAPI stack_changed(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handle)
         // replace slashes in options with spaces
         char* c = opt->options;
 
-        while (*c != 0) {
+        while (c && *c != 0) {
             if (*c == '/')
                 *c = ' ';
 

@@ -22,6 +22,8 @@ jobs:
           cmake --version
           x86_64-w64-mingw32-g++ --version
           git submodule status --recursive
+      - name: Test production memory descriptor tree
+        run: python3 development/test_descriptor_tree.py
       - name: Apply pinned RAID0 overlay
         run: python3 development/apply_raid0.py
       - name: Build debug and release EFI files
@@ -36,6 +38,8 @@ jobs:
             cp "build-$config/ntfs/ntfs.efi" "install/$config/drivers/"
           done
           cp development/README.md install/
+          cp development/freeldr.ini.example install/
+          cp README.md install/UPSTREAM-README.md
           find install -type f -exec file {} \;
       - uses: actions/upload-artifact@v4
         with:

@@ -69,9 +69,14 @@ PUBLIC call_startup
 
 call_startup:
     mov rsp, rcx
+    and rsp, -16
+    sub rsp, 32
     mov rcx, rdx
     call r8
-    ret
+    cli
+kernel_returned:
+    hlt
+    jmp kernel_returned
 
 ELSE
 
