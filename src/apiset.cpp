@@ -287,77 +287,73 @@ static bool search_api_set_81(wchar_t* dll, wchar_t* newname) {
 }
 
 static bool search_api_set_10(wchar_t* dll, wchar_t* newname) {
-    API_SET_NAMESPACE_HEADER_10* header = (API_SET_NAMESPACE_HEADER_10*)apiset;
-    API_SET_NAMESPACE_ENTRY_10* arr = (API_SET_NAMESPACE_ENTRY_10*)((uint8_t*)apiset + header->ArrayOffset);
+    // v6 schema matches the contract up to its final hyphen (HashedLength).
+    // Do not require the final revision in the import to equal the schema name.
+    auto* header = static_cast<API_SET_NAMESPACE_HEADER_10*>(apiset);
+    if (!header || apisetsize < sizeof(*header) || header->Version != 6 ||
+        header->Size > apisetsize || header->Size < sizeof(*header))
+        return false;
+    const size_t size = header->Size;
+    if (header->ArrayOffset > size ||
+        header->Count > (size - header->ArrayOffset) / sizeof(API_SET_NAMESPACE_ENTRY_10))
+        return false;
+    auto* arr = reinterpret_cast<API_SET_NAMESPACE_ENTRY_10*>(
+        static_cast<uint8_t*>(apiset) + header->ArrayOffset);
     wchar_t n[MAX_PATH];
-    unsigned int len = 0;
-
-    {
-        wchar_t* s = dll;
-        wchar_t* o = n;
-
-        while (s) {
-            if (*s == '.')
-                break;
-            else if (*s >= 'A' && *s <= 'Z')
-                *o = *s - 'A' + 'a';
-            else
-                *o = *s;
-
-            s++;
-            o++;
-            len++;
-        }
+    size_t len = 0, prefix = 0;
+    while (dll[len] && dll[len] != L'.' && len < MAX_PATH - 1) {
+        wchar_t c = dll[len];
+        if (c == L'-')
+            prefix = len;
+        n[len++] = c >= L'A' && c <= L'Z' ? c - L'A' + L'a' : c;
     }
-
+    if (!prefix || len == MAX_PATH - 1)
+        return false;
     for (unsigned int i = 0; i < header->Count; i++) {
-        wchar_t* name = (wchar_t*)((uint8_t*)apiset + arr[i].NameOffset);
-        bool found = true;
-        API_SET_VALUE_ENTRY_81* val;
-
-        if (arr[i].NameLength != len * sizeof(wchar_t))
+        const auto& e = arr[i];
+        if (e.HashedLength != prefix * sizeof(wchar_t) ||
+            e.NameLength < e.HashedLength || e.NameOffset > size ||
+            e.NameLength > size - e.NameOffset)
             continue;
-
-        for (unsigned int j = 0; j < len; j++) {
-            if (name[j] >= 'A' && name[j] <= 'Z') {
-                if (name[j] - 'A' + 'a' != n[j]) {
-                    found = false;
-                    break;
-                }
-            } else if (name[j] != n[j]) {
-                found = false;
+        auto* name = reinterpret_cast<wchar_t*>(static_cast<uint8_t*>(apiset) + e.NameOffset);
+        bool match = true;
+        for (size_t j = 0; j < prefix; j++) {
+            wchar_t c = name[j];
+            if (c >= L'A' && c <= L'Z')
+                c = c - L'A' + L'a';
+            if (c != n[j]) {
+                match = false;
                 break;
             }
         }
-
-        if (!found)
+        if (!match)
             continue;
-
-        if (arr[i].NumberOfHosts == 0)
+        if (e.HostsOffset > size ||
+            e.NumberOfHosts > (size - e.HostsOffset) / sizeof(API_SET_VALUE_ENTRY_81))
             return false;
-
-        val = (API_SET_VALUE_ENTRY_81*)((uint8_t*)apiset + arr[i].HostsOffset);
-
-        for (unsigned int j = 0; j < arr[i].NumberOfHosts; j++) {
-            if (val[j].ValueLength > 0) {
-                memcpy(newname, (uint8_t*)apiset + val[j].ValueOffset, val[j].ValueLength);
-                newname[val[j].ValueLength / sizeof(wchar_t)] = 0;
-                return true;
-            }
+        auto* val = reinterpret_cast<API_SET_VALUE_ENTRY_81*>(
+            static_cast<uint8_t*>(apiset) + e.HostsOffset);
+        // Only use the default host, not an importer-specific override.
+        for (unsigned int j = 0; j < e.NumberOfHosts; j++) {
+            if (val[j].NameLength != 0)
+                continue;
+            if (!val[j].ValueLength || val[j].ValueLength % sizeof(wchar_t) ||
+                val[j].ValueLength / sizeof(wchar_t) >= MAX_PATH ||
+                val[j].ValueOffset > size || val[j].ValueLength > size - val[j].ValueOffset)
+                return false;
+            memcpy(newname, static_cast<uint8_t*>(apiset) + val[j].ValueOffset, val[j].ValueLength);
+            newname[val[j].ValueLength / sizeof(wchar_t)] = 0;
+            return true;
         }
-
         return false;
     }
-
-    {
-        char s[255], *p;
-
-        p = stpcpy_utf16(s, dll);
-        p = stpcpy(p, " not found in API set array.\n");
-
-        print_string(s);
+    char msg[255], *p;
+    // Keep diagnostic buffer bounded even on malformed import names.
+    if (len < 180) {
+        p = stpcpy_utf16(msg, dll);
+        stpcpy(p, " not found in API set array.\n");
+        print_string(msg);
     }
-
     return false;
 }
 

@@ -4997,7 +4997,7 @@ typedef struct {
     uint32_t Flags;
     uint32_t NameOffset;
     uint32_t NameLength;
-    uint32_t AliasOffset;
+    uint32_t HashedLength;
     uint32_t HostsOffset;
     uint32_t NumberOfHosts;
 } API_SET_NAMESPACE_ENTRY_10;
