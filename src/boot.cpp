@@ -3367,6 +3367,9 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     EFI_FILE_HANDLE windir = NULL, system32 = NULL, drivers_dir = NULL;
     LIST_ENTRY mappings;
     KERNEL_ENTRY_POINT KiSystemStartup;
+#ifdef __x86_64__
+    bool win11_startup_layout = false;
+#endif
     LIST_ENTRY* le;
     void* va;
     void* va2;
@@ -4086,6 +4089,64 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     }
 #endif
 
+#ifdef __x86_64__
+    win11_startup_layout = version == _WIN32_WINNT_WIN10 &&
+        (build == WIN11_BUILD_24H2 || build == WIN11_BUILD_25H2);
+    if (win11_startup_layout) {
+        // Observed in winload 10.0.26100.9974 at RVA 0x23870.
+        // Normal (non-KASAN) stack sizes for our existing zero extended
+        // XSAVE feature mask; this is not a full XSAVE/CET implementation.
+        constexpr uint32_t stack_size = 0x6000;
+        constexpr uint32_t large_stack_size = 0x12000;
+        constexpr size_t stride = stack_size + EFI_PAGE_SIZE;
+        constexpr size_t bytes = 0xf000 + 8 * stack_size;
+        constexpr size_t kernel_top = 0x9000 + 2 * stack_size;
+        constexpr size_t rsp0 = 0x8000 + stack_size;
+        static_assert(kernel_top + 6 * stride == bytes);
+        static_assert(bytes % EFI_PAGE_SIZE == 0);
+        EFI_PHYSICAL_ADDRESS addr;
+        Status = bs->AllocatePages(AllocateAnyPages, EfiLoaderData,
+                                   bytes / EFI_PAGE_SIZE, &addr);
+        if (EFI_ERROR(Status)) {
+            print_error("AllocatePages startup area", Status);
+            goto end;
+        }
+        auto* pa = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(addr));
+        auto* v = static_cast<uint8_t*>(va);
+        memset(pa, 0, bytes);
+        Status = add_mapping(bs, &mappings, v, pa, bytes / EFI_PAGE_SIZE,
+                             LoaderStartupPcrPage);
+        if (EFI_ERROR(Status)) {
+            print_error("add_mapping startup area", Status);
+            goto end;
+        }
+        // Descriptor area starts at base+0x1000: IDT at +0,
+        // TSS at +0x1000, GDT at +0x2fb0.
+        idt_pa = reinterpret_cast<idt_entry*>(pa + 0x1000);
+        idt = reinterpret_cast<idt_entry*>(v + 0x1000);
+        tssphys = reinterpret_cast<KTSS*>(pa + 0x2000);
+        tss = reinterpret_cast<KTSS*>(v + 0x2000);
+        gdt = reinterpret_cast<gdt_entry*>(v + 0x3fb0);
+        initialize_gdt(reinterpret_cast<gdt_entry*>(pa + 0x3fb0),
+                       tss, nmitss, dftss, mctss, version, pcrva);
+        initialize_idt(idt_pa);
+        tssphys->Rsp0 = reinterpret_cast<uintptr_t>(v + rsp0);
+        for (unsigned i = 0; i < 4; ++i)
+            tssphys->Ist[i] = reinterpret_cast<uintptr_t>(v + kernel_top + (3 + i) * stride);
+        std::visit([&](auto&& b) {
+            b->KernelStack = v + kernel_top;
+            if constexpr (requires { b->KernelStackSize; })
+                b->KernelStackSize = stack_size;
+        }, loader_block);
+        std::visit([&](auto&& e) {
+            if constexpr (requires { e->KernelLargeStackSize; })
+                e->KernelLargeStackSize = large_stack_size;
+        }, extension_block);
+        va = v + bytes;
+        print_string("Win11 startup descriptor area: 0x3f000 bytes, stack 0x6000, large stack 0x12000.\n");
+    } else
+#endif
+    {
     /* This is what Windows expects from 10 20H2 on - the GDT, TSS, and IDT allocated
      * together in a block of 7 pages, with the gaps used for unknown purposes.
      * Something to do with "KVA shadowing" for Spectre / Meltdown mitigation? */
@@ -4169,6 +4230,8 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         va = (uint8_t*)va + (allocation * EFI_PAGE_SIZE);
     }
 
+    }
+
     find_apic();
 
     Status = map_nls(bs, &store->nls, &va, &mappings);
@@ -4245,7 +4308,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     }
 
 #ifdef __x86_64__
-    {
+    if (!win11_startup_layout) {
         EFI_PHYSICAL_ADDRESS addr;
         unsigned int pages;
 
