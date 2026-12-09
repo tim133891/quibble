@@ -477,11 +477,17 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
     else
         extblock.Size = sizeof(T);
 
-    // 24H2 does not have the final 25H2 SVN information tail.
+    // Early 24H2 has a shorter extension. The inspected Microsoft winload
+    // 10.0.26100.9974 explicitly writes 0x1130 at RVA 0xa7ec. Do not
+    // infer its extension size from the 26100 build family alone.
 #ifdef __x86_64__
     if constexpr (std::is_same_v<T, LOADER_PARAMETER_EXTENSION_WIN11_25H2>) {
-        if (build == WIN11_BUILD_24H2)
+        if (build == WIN11_BUILD_24H2 && revision != 9974)
             extblock.Size = offsetof(T, BootAppSvnInfoStorage);
+        else
+            extblock.Size = sizeof(T);
+        if (build == WIN11_BUILD_24H2 && revision == 9974)
+            print_string("Win11 26100.9974: loader extension size 0x1130.\n");
     }
 #endif
     extblock.Profile.Status = 2;
